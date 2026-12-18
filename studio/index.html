@@ -129,7 +129,7 @@ function local(action,d){
  if(action==='cancel'){demoPosts[d.id].status='draft';return {ids:[d.id]}}
  if(action==='save'||action==='schedule'){
  if(action==='schedule'&&Object.values(demoPosts).some(p=>p.status==='scheduled'&&p.at===d.when&&d.channels.includes(p.channels[0])&&(p.id!==d.id||d.copy)))throw Error('Это время занято. Выберите другую минуту.');
- const ids=d.channels.map((c,i)=>{const id=d.id&&!i&&!d.copy?d.id:++demoSeq;demoPosts[id]={...copy(d),copy:false,id,channels:[c],status:action==='schedule'?'scheduled':'draft'};return id});return {ids}}
+ const ids=(action==='save'?d.channels.slice(0,1):d.channels).map((c,i)=>{const id=d.id&&!i&&!d.copy?d.id:++demoSeq;demoPosts[id]={...copy(d),copy:false,id,channels:action==='save'?d.channels:[c],status:action==='schedule'?'scheduled':'draft'};return id});return {ids}}
 }
 let pending='', retryKey='';
 async function rpc(action,data={},label='Синхронизация…'){
@@ -221,7 +221,7 @@ function renderWall(){
  return $('wallpaper').innerHTML+(!post.text&&!post.media?`<div class="emptymsg"><div class="iconart">${ic('tg')}</div><h3>Здесь появится ваш пост</h3><p class="help">Начните писать или добавьте готовый материал из Telegram.</p></div>`:
  `<div class="bubble"><div class="msg"><span class="name">${esc(head)}${post.via_bot_forward?' · Переслано от бота':''}</span>
  ${post.media?post.art||post.thumb?'<div class="cover">'+mediaMarkup()+'</div>':'<div class="mediaStub">'+ic('pic')+esc(kind[post.media])+'</div>':''}
- <div class="caption">${richText()}<span class="stamp">${ic('eye')}1 &nbsp;${esc(post.at.slice(11)||'–:–')}</span></div></div>${post.buttons.map(r=>'<div class="keys">'+r.map(b=>`<span class="key ${esc(b.style)}" title="${esc(b.url)}">${esc(b.text)}${ic('link')}</span>`).join('')+'</div>').join('')}</div>`)
+ <div class="caption">${richText()}<span class="stamp">${ic('eye')}1 &nbsp;${esc(post.at.slice(11)||'–:–')}</span></div></div>${post.buttons.map(r=>'<div class="keys">'+r.map(b=>`<button data-a="visit:${post.buttons.flat().indexOf(b)}" class="key ${esc(b.style)}" title="${esc(b.url)}">${esc(b.text)}${ic('link')}</button>`).join('')+'</div>').join('')}</div>`)
 }
 const countPremium=()=>post.entities.filter(e=>e.type==='custom_emoji').length;
 function update(){
@@ -231,7 +231,7 @@ function update(){
  const notice=post.via_bot_forward?'Подписчики увидят пометку «Переслано от бота».':countPremium()?'В макете показаны обычные символы. '+(state.mode==='account'?'Для оригинальных эмодзи проверим права Premium-аккаунта.':'Права бота на Premium-эмодзи зависят от Fragment.'):'';
  $('warning').innerHTML=(notice?'<div class="note">'+notice+'</div>':'')+((post.premium||0)>countPremium()?'<div class="note">Часть Premium-эмодзи удалена при редактировании.</div>':'');
  const conflict=state.posts.find(x=>x.status==='scheduled'&&post.channels.includes(x.channel)&&(x.id!==post.id||post.copy)&&zoneDate(x.at)===post.at);
- $('conflicts').innerHTML=conflict?'<div class="note">Это время занято в «'+esc(channel(conflict.channel).title)+'».</div>':post.ad_top_seconds?'<div class="help">На время топа бот заблокирует другие публикации в своём плане.</div>':'';
+ $('conflicts').innerHTML=conflict?'<div class="note">Это время занято в «'+esc(channel(conflict.channel).title)+'».</div>':post.at<=zoneDate()?'<div class="note">Укажите новое время выхода. Выбранное время уже прошло.</div>':post.ad_top_seconds?'<div class="help">На время топа бот заблокирует другие публикации в своём плане.</div>':'';
 }
 function drawLinks(){
  const links=post.buttons.flat(); $('nlinks').textContent=links.length||'';
@@ -312,7 +312,7 @@ function datePanel(){
  $('chosenTime').oninput=e=>{calendarDate=selected+'T'+e.target.value}
 }
 function normalize(p){
- p.channels=p.channels||[p.channel];if(!demo)p.at=p.at&&p.status==='scheduled'?zoneDate(p.at):blank().at;
+ p.channels=p.channels||[p.channel];if(!demo)p.at=p.at&&p.status==='scheduled'?zoneDate(p.at):p.preferredAt?zoneDate(p.preferredAt):blank().at;
  if(p.status!=='scheduled'&&p.status!=='draft'&&p.status!=='failed'){p.copy=true;p.at=blank().at}
  p.premium=p.entities.filter(e=>e.type==='custom_emoji').length;p.keepAbsolute=!!p.delete_at&&!p.copy;
  return p
@@ -326,12 +326,12 @@ function list(){
  let rows=state.posts.filter(p=>draft?['draft','failed'].includes(p.status):plan?['scheduled','publishing','awaiting_delivery','uncertain'].includes(p.status):p.status==='published');
  if(filterId)rows=rows.filter(p=>p.channel===filterId);
  if(plan&&!viewAll)rows=rows.filter(x=>x.at&&zoneDate(x.at).startsWith(focusDate));
- if(!draft)rows.sort((a,b)=>(plan?1:-1)*String(a.at).localeCompare(String(b.at)));
+ if(!draft)rows.sort((a,b)=>(plan?(Number(a.status==='uncertain')-Number(b.status==='uncertain')):0)||(plan?1:-1)*String(a.at).localeCompare(String(b.at)));
  $('app').innerHTML=`<div class="heading between"><h1>${draft?'Черновики':plan?'Контент-план':'История'}</h1>${btn('new','Новый пост','plus','btn primary')}</div>
  <div class="listgrid"><div class="box pad"><label class="label" for="filter">Канал</label><select id="filter"><option value="0">Все каналы</option>${state.channels.map(c=>`<option value="${c.id}" ${c.id===filterId?'selected':''}>${esc(c.title)}</option>`).join('')}</select>
  ${plan?`<div class="line"></div>${calendar(viewAll?'':focusDate)}${btn('all','Все даты','','btn soft full')}`:''}</div>
  <div class="box listbox"><div class="pad between"><h2>${plan&&!viewAll?human(focusDate):plan?'Ближайшие публикации':draft?'Сохранённые посты':'Вышедшие посты'} · ${rows.length}</h2>${icon('refresh','refresh','Обновить список')}</div>
- ${!rows.length?`<div class="blank">${plan?'На эти даты нет постов.':draft?'Здесь будут ваши черновики.':'Пока нет публикаций.'}<br>${btn('new','Создать пост','plus','btn soft')}</div>`:rows.map(p=>`<button class="listitem" data-a="open:${p.id}">${p.at&&!draft?`<span class="datecol">${zoneDate(p.at).slice(11)}<small>${fdate(zoneDate(p.at).slice(0,10),{day:'numeric',month:'short'})}</small></span>`:''}${avatar(p.channel)}<span class="grow"><span class="ellipsis">${esc(p.title||kind[p.media])}</span><small class="ellipsis">${esc(channel(p.channel).title)} · #${p.id} ${p.deal?' · Сделка':''}${p.warning?' · Проверьте в боте':''}${p.forward?' · Пересылка':''}</small></span>${ic('right')}</button>`).join('')}</div></div>
+ ${!rows.length?`<div class="blank">${plan?'На эти даты нет постов.':draft?'Здесь будут ваши черновики.':'Пока нет публикаций.'}<br>${btn('new','Создать пост','plus','btn soft')}</div>`:rows.map(p=>`<button class="listitem" data-a="open:${p.id}">${p.at&&!draft?`<span class="datecol">${zoneDate(p.at).slice(11)}<small>${fdate(zoneDate(p.at).slice(0,10),{day:'numeric',month:'short'})}</small></span>`:''}${avatar(p.channel)}<span class="grow"><span class="ellipsis">${p.status==='uncertain'?'Проверьте выход · ':''}${esc(p.title||kind[p.media])}</span><small class="ellipsis">${esc(channel(p.channel).title)} · #${p.id} ${p.deal?' · Сделка':''}${p.status==='uncertain'?' · Выход не подтверждён':p.status==='publishing'?' · Отправка':p.status==='awaiting_delivery'?' · Ждём доставки':p.warning?' · Проверьте в боте':''}${p.forward?' · Пересылка':''}</small></span>${ic('right')}</button>`).join('')}</div></div>
  <div class="foot">${demo?'Демо-режим. Ваши каналы доступны внутри Telegram.':'Время · '+esc(tz())+' · Очередь бота'}${state.posts.length===300?' · Показаны первые 300 записей':''}</div>`;
  $('filter').onchange=e=>{filterId=+e.target.value;list()}
 }
@@ -398,7 +398,6 @@ function review(){
 async function submit(action){
  const when=post.at;
  const data=action==='cancel'?{id:post.id,version:post.version}:payload();
- if(action==='save')data.channels=data.channels.slice(0,1);
  const result=await rpc(action,data,action==='schedule'?'Проверяем права и время…':'Сохраняем…');
  clean();close();post=blank();tab=action==='schedule'?'plan':'draft';focusDate=when.slice(0,10);month=focusDate.slice(0,7);filterId=0;viewAll=true;
  const success=action==='schedule'?'В плане · '+result.ids.length+' '+(demo?'(демо)':''):action==='cancel'?'Пост возвращён в черновики':'Черновик сохранён';
@@ -438,7 +437,7 @@ async function act(a,v){
  case 'open':return openItem(+v);
  case 'duplicate':return replaceEditor(()=>load(+v,true));
  case 'save':if(!checkReady())return;
- if(post.channels.length>1||caution())return modal('Сохранить черновик?',`<p>Черновик сохранится для «${esc(channel(post.channels[0]).title)}». Остальные каналы можно выбрать при планировании.</p>${caution()}${btn('doSave','Сохранить','','btn primary full')}`);
+ if(caution())return modal('Сохранить черновик?',`<p>${esc(channelNames())}</p>${caution()}${btn('doSave','Сохранить','','btn primary full')}`);
  return submit('save');
  case 'doSave':return submit('save');
  case 'confirm':return review();
@@ -472,6 +471,11 @@ async function act(a,v){
  if(a==='setInline')post.entities.push({type:'text_link',url,offset:l,length:r-l});close();mark();return update()}
  case 'bulk':return modal('Вставить кнопки',`<p>Одна строка — один ряд. Разделите кнопки в одном ряду двойной точкой с запятой <b>;;</b>. Цвет можно пропустить.</p><textarea id="bulkText" aria-label="Список кнопок" placeholder="Подробнее https://example.com green&#10;Канал https://t.me/example blue"></textarea><p id="bulkErr" class="danger small"></p>${btn('pasteLinks','Добавить к посту','','btn primary full')}`);
  case 'pasteLinks':return pasteLinks();
+ case 'visit':{
+ const b=post.buttons.flat()[+v];
+ if(!safeUrl(b.url))return explain('Проверьте ссылку','У этой кнопки некорректный адрес.');
+ const wasPreview=$('modal').open;
+ return modal(b.text,`<p>${esc(b.url)}</p><a class="btn primary full" href="${esc(b.url)}" target="_blank" rel="noopener noreferrer">Открыть ссылку</a>${btn(wasPreview?'preview':'close','Назад','','btn full')}`)}
  case 'link':return linkModal(+v);
  case 'newlink':return linkModal();
  case 'linkSave':return saveLink();
